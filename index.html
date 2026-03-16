@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Auto Snake Game</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #1a1a2e;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      font-family: 'Segoe UI', sans-serif;
+      color: #eee;
+    }
+    h1 { margin-bottom: 10px; font-size: 2rem; color: #00d4ff; text-shadow: 0 0 10px #00d4ff88; }
+    #info { margin-bottom: 12px; font-size: 1rem; color: #aaa; }
+    #score { font-size: 1.4rem; margin-bottom: 14px; color: #0ff; }
+    canvas {
+      border: 3px solid #00d4ff;
+      border-radius: 6px;
+      box-shadow: 0 0 30px #00d4ff44;
+    }
+    #controls { margin-top: 14px; }
+    button {
+      background: #00d4ff22;
+      color: #00d4ff;
+      border: 2px solid #00d4ff;
+      padding: 8px 24px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 1rem;
+      transition: background 0.2s;
+    }
+    button:hover { background: #00d4ff44; }
+    button.active { background: #00d4ff66; font-weight: bold; }
+    #info { margin-top: 10px; font-size: 0.9rem; color: #aaa; }
+  </style>
+</head>
+<body>
+  <h1>Snake Game</h1>
+  <div id="score">Score: 0</div>
+  <canvas id="canvas" width="500" height="500"></canvas>
+  <div id="controls">
+    <button onclick="setMode('manual')" id="btn-manual" class="active">Manual</button>
+    <button onclick="setMode('auto')" id="btn-auto">Auto</button>
+    <button onclick="restartGame()">Restart</button>
+  </div>
+  <div id="info">Arrow keys or WASD to move</div>
+
+  <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+
+    const GRID = 20;
+    const COLS = canvas.width / GRID;
+    const ROWS = canvas.height / GRID;
+
+    let snake, food, dir, nextDir, score, gameLoop, alive;
+    let mode = 'manual'; // 'manual' or 'auto'
+
+    function initGame() {
+      snake = [
+        { x: 10, y: 10 },
+        { x: 9,  y: 10 },
+        { x: 8,  y: 10 }
+      ];
+      dir = { x: 1, y: 0 };
+      nextDir = { x: 1, y: 0 };
+      score = 0;
+      alive = true;
+      scoreEl.textContent = 'Score: 0';
+      spawnFood();
+    }
+
+    function spawnFood() {
+      let pos;
+      do {
+        pos = {
+          x: Math.floor(Math.random() * COLS),
+          y: Math.floor(Math.random() * ROWS)
+        };
+      } while (snake.some(s => s.x === pos.x && s.y === pos.y));
+      food = pos;
+    }
+
+    // BFS pathfinding: find shortest path from head to food avoiding snake body
+    function bfs(head, target, body) {
+      const visited = new Set();
+      const bodySet = new Set(body.map(s => `${s.x},${s.y}`));
+      const queue = [{ x: head.x, y: head.y, path: [] }];
+      visited.add(`${head.x},${head.y}`);
+
+      while (queue.length > 0) {
+        const cur = queue.shift();
+        const moves = [
+          { x: cur.x + 1, y: cur.y },
+          { x: cur.x - 1, y: cur.y },
+          { x: cur.x,     y: cur.y + 1 },
+          { x: cur.x,     y: cur.y - 1 }
+        ];
+        for (const m of moves) {
+          if (m.x < 0 || m.x >= COLS || m.y < 0 || m.y >= ROWS) continue;
+          const key = `${m.x},${m.y}`;
+          if (visited.has(key)) continue;
+          if (bodySet.has(key)) continue;
+          const newPath = [...cur.path, { x: m.x - cur.x, y: m.y - cur.y }];
+          if (m.x === target.x && m.y === target.y) return newPath;
+          visited.add(key);
+          queue.push({ x: m.x, y: m.y, path: newPath });
+        }
+      }
+      return null; // no path found
+    }
+
+    // Fallback: move to maximize open space (survival mode)
+    function fallbackMove() {
+      const head = snake[0];
+      const bodySet = new Set(snake.map(s => `${s.x},${s.y}`));
+      const options = [
+        { x: 1, y: 0 }, { x: -1, y: 0 },
+        { x: 0, y: 1 }, { x: 0, y: -1 }
+      ];
+      let bestDir = null;
+      let bestSpace = -1;
+
+      for (const d of options) {
+        const nx = head.x + d.x;
+        const ny = head.y + d.y;
+        if (nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS) continue;
+        if (bodySet.has(`${nx},${ny}`)) continue;
+        // flood fill to count reachable cells
+        const space = floodFill(nx, ny, bodySet);
+        if (space > bestSpace) {
+          bestSpace = space;
+          bestDir = d;
+        }
+      }
+      return bestDir;
+    }
+
+    function floodFill(sx, sy, bodySet) {
+      const visited = new Set();
+      const stack = [{ x: sx, y: sy }];
+      visited.add(`${sx},${sy}`);
+      while (stack.length > 0) {
+        const { x, y } = stack.pop();
+        for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS) continue;
+          const key = `${nx},${ny}`;
+          if (visited.has(key) || bodySet.has(key)) continue;
+          visited.add(key);
+          stack.push({ x: nx, y: ny });
+        }
+      }
+      return visited.size;
+    }
+
+    // Keyboard input
+    document.addEventListener('keydown', e => {
+      if (mode !== 'manual') return;
+      const map = {
+        ArrowUp:    { x: 0, y: -1 }, w: { x: 0, y: -1 }, W: { x: 0, y: -1 },
+        ArrowDown:  { x: 0, y:  1 }, s: { x: 0, y:  1 }, S: { x: 0, y:  1 },
+        ArrowLeft:  { x: -1, y: 0 }, a: { x: -1, y: 0 }, A: { x: -1, y: 0 },
+        ArrowRight: { x:  1, y: 0 }, d: { x:  1, y: 0 }, D: { x:  1, y: 0 },
+      };
+      const d = map[e.key];
+      if (!d) return;
+      // Prevent reversing
+      if (d.x === -dir.x && d.y === -dir.y) return;
+      e.preventDefault();
+      nextDir = d;
+    });
+
+    function setMode(m) {
+      mode = m;
+      document.getElementById('btn-manual').classList.toggle('active', m === 'manual');
+      document.getElementById('btn-auto').classList.toggle('active', m === 'auto');
+      document.getElementById('info').textContent =
+        m === 'manual' ? 'Arrow keys or WASD to move' : 'Auto-pilot: snake hunts the ball!';
+    }
+
+    function step() {
+      if (!alive) return;
+
+      const head = snake[0];
+
+      if (mode === 'auto') {
+        const path = bfs(head, food, snake);
+        if (path && path.length > 0) {
+          dir = path[0];
+        } else {
+          const fb = fallbackMove();
+          if (!fb) { alive = false; endGame(); return; }
+          dir = fb;
+        }
+      } else {
+        dir = nextDir;
+      }
+
+      const newHead = { x: head.x + dir.x, y: head.y + dir.y };
+
+      // Wall collision
+      if (newHead.x < 0 || newHead.x >= COLS || newHead.y < 0 || newHead.y >= ROWS) {
+        alive = false; endGame(); return;
+      }
+      // Self collision
+      if (snake.some(s => s.x === newHead.x && s.y === newHead.y)) {
+        alive = false; endGame(); return;
+      }
+
+      snake.unshift(newHead);
+
+      if (newHead.x === food.x && newHead.y === food.y) {
+        score++;
+        scoreEl.textContent = `Score: ${score}`;
+        spawnFood();
+      } else {
+        snake.pop();
+      }
+
+      draw();
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Grid
+      ctx.strokeStyle = '#ffffff08';
+      for (let i = 0; i < COLS; i++) {
+        ctx.beginPath();
+        ctx.moveTo(i * GRID, 0);
+        ctx.lineTo(i * GRID, canvas.height);
+        ctx.stroke();
+      }
+      for (let j = 0; j < ROWS; j++) {
+        ctx.beginPath();
+        ctx.moveTo(0, j * GRID);
+        ctx.lineTo(canvas.width, j * GRID);
+        ctx.stroke();
+      }
+
+      // Food (glowing ball)
+      const fx = food.x * GRID + GRID / 2;
+      const fy = food.y * GRID + GRID / 2;
+      const grad = ctx.createRadialGradient(fx, fy, 2, fx, fy, GRID / 2);
+      grad.addColorStop(0, '#fff');
+      grad.addColorStop(0.4, '#ff4444');
+      grad.addColorStop(1, '#ff000000');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(fx, fy, GRID / 2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Snake
+      snake.forEach((seg, i) => {
+        const ratio = 1 - i / snake.length;
+        const g = Math.floor(180 + 75 * ratio);
+        ctx.fillStyle = i === 0 ? '#00ff88' : `rgb(0, ${g}, 100)`;
+        const pad = i === 0 ? 1 : 2;
+        ctx.beginPath();
+        ctx.roundRect(seg.x * GRID + pad, seg.y * GRID + pad, GRID - pad*2, GRID - pad*2, 4);
+        ctx.fill();
+
+        // Eyes on head
+        if (i === 0) {
+          ctx.fillStyle = '#000';
+          const ex1 = seg.x * GRID + GRID * 0.3;
+          const ey1 = seg.y * GRID + GRID * 0.3;
+          const ex2 = seg.x * GRID + GRID * 0.65;
+          ctx.beginPath(); ctx.arc(ex1, ey1, 2, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(ex2, ey1, 2, 0, Math.PI * 2); ctx.fill();
+        }
+      });
+    }
+
+    function endGame() {
+      clearInterval(gameLoop);
+      ctx.fillStyle = '#000000aa';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#ff4444';
+      ctx.font = 'bold 48px Segoe UI';
+      ctx.textAlign = 'center';
+      ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2 - 20);
+      ctx.fillStyle = '#eee';
+      ctx.font = '24px Segoe UI';
+      ctx.fillText(`Final Score: ${score}`, canvas.width / 2, canvas.height / 2 + 20);
+    }
+
+    function restartGame() {
+      clearInterval(gameLoop);
+      initGame();
+      draw();
+      gameLoop = setInterval(step, 100);
+    }
+
+    restartGame();
+  </script>
+</body>
+</html>
